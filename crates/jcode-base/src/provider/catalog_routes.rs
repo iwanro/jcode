@@ -861,6 +861,12 @@ pub fn remote_model_routes_fallback(
 
     let auth = AuthStatus::check_fast();
     let mut routes = Vec::new();
+    // The active provider's own OpenAI-compatible profile is authoritative for
+    // the models the server is offering. Prefer it when its catalog overlaps
+    // with sibling profiles (e.g. OpenCode Go vs OpenCode Zen) so the names-only
+    // fallback does not hide the active provider's models after restart.
+    let preferred_openai_compatible_profile = remote_provider_name
+        .and_then(crate::provider_catalog::openai_compatible_profile_id_for_display_name);
     for model in remote_available_entries {
         if !is_listable_model_name(model) {
             continue;
@@ -1003,7 +1009,10 @@ pub fn remote_model_routes_fallback(
             }
         }
 
-        if let Some(route) = remote_openai_compatible_route_for_model(model) {
+        for route in remote_openai_compatible_routes_for_model(
+            model,
+            preferred_openai_compatible_profile,
+        ) {
             routes.push(route);
             added_any = true;
         }
@@ -1133,40 +1142,93 @@ pub fn remote_model_should_offer_copilot_route(model: &str) -> bool {
 }
 
 pub fn remote_openai_compatible_route_for_model(model: &str) -> Option<ModelRoute> {
+    remote_openai_compatible_routes_for_model(model, None)
+        .into_iter()
+        .next()
+        .or_else(|| named_provider_profile_route_for_model(model))
+}
+
+/// Routes for `model` across the configured OpenAI-compatible profiles.
+///
+/// When `preferred_profile_id` names a configured profile whose catalog lists
+/// `model`, that profile's route is returned first regardless of catalog
+/// iteration order, and the remaining profiles are still consulted for their
+/// own routes.
+///
+/// Several OpenAI-compatible catalogs overlap (OpenCode Zen and OpenCode Go
+/// both serve `glm-5`, `kimi-k2.5`, ...). When the TUI renders a names-only
+/// remote catalog (startup, before the server's detailed route frame
+/// arrives), the plain iteration order labels the active provider's own
+/// models with a sibling profile's name, so the picker appears to lose most
+/// models after restart. The active provider's catalog is authoritative for
+/// what the server is actually offering, so it must be preferred. Sibling
+/// routes are still emitted so a model served by two endpoints stays
+/// selectable on both (the picker deduplicates by model + provider +
+/// api_method).
+fn remote_openai_compatible_routes_for_model(
+    model: &str,
+    preferred_profile_id: Option<&str>,
+) -> Vec<ModelRoute> {
+    let mut routes = Vec::new();
+    if let Some(preferred) = preferred_profile_id
+        .and_then(crate::provider_catalog::openai_compatible_profile_by_id)
+        && let Some(route) = remote_openai_compatible_profile_route(model, preferred)
+    {
+        routes.push(route);
+    }
+
     for profile in crate::provider_catalog::openai_compatible_profiles()
         .iter()
         .copied()
     {
-        if !crate::provider_catalog::openai_compatible_profile_is_configured(profile) {
+        if Some(profile.id) == preferred_profile_id {
             continue;
         }
-        let resolved = crate::provider_catalog::resolve_openai_compatible_profile(profile);
-        let Some(from_live_catalog) = remote_openai_compatible_profile_models(&resolved, profile)
-            .iter()
-            .find_map(|candidate| (candidate.0 == model).then_some(candidate.1))
-        else {
-            continue;
-        };
-        let detail = if from_live_catalog {
-            resolved.api_base.clone()
-        } else if resolved.api_base.trim().is_empty() {
-            "fallback: static provider model list".to_string()
-        } else {
-            format!(
-                "{}; fallback: static provider model list",
-                resolved.api_base
-            )
-        };
-        return Some(ModelRoute {
-            model: model.to_string(),
-            provider: resolved.display_name,
-            api_method: format!("openai-compatible:{}", resolved.id),
-            available: true,
-            detail,
-            cheapness: None,
-        });
+        if let Some(route) = remote_openai_compatible_profile_route(model, profile) {
+            routes.push(route);
+            break;
+        }
     }
-    named_provider_profile_route_for_model(model)
+    routes
+}
+
+fn remote_openai_compatible_profile_route(
+    model: &str,
+    profile: crate::provider_catalog::OpenAiCompatibleProfile,
+) -> Option<ModelRoute> {
+    if !crate::provider_catalog::openai_compatible_profile_is_configured(profile) {
+        return None;
+    }
+    let resolved = crate::provider_catalog::resolve_openai_compatible_profile(profile);
+    let from_live_catalog = remote_openai_compatible_profile_models(&resolved, profile)
+        .iter()
+        .find_map(|candidate| (candidate.0 == model).then_some(candidate.1))?;
+    Some(build_openai_compatible_profile_route(model, &resolved, from_live_catalog))
+}
+
+fn build_openai_compatible_profile_route(
+    model: &str,
+    resolved: &crate::provider_catalog::ResolvedOpenAiCompatibleProfile,
+    from_live_catalog: bool,
+) -> ModelRoute {
+    let detail = if from_live_catalog {
+        resolved.api_base.clone()
+    } else if resolved.api_base.trim().is_empty() {
+        "fallback: static provider model list".to_string()
+    } else {
+        format!(
+            "{}; fallback: static provider model list",
+            resolved.api_base
+        )
+    };
+    ModelRoute {
+        model: model.to_string(),
+        provider: resolved.display_name.clone(),
+        api_method: format!("openai-compatible:{}", resolved.id),
+        available: true,
+        detail,
+        cheapness: None,
+    }
 }
 
 /// Route for `model` when it belongs to a user-defined `[providers.<name>]`
@@ -1275,9 +1337,14 @@ mod tests {
             let vars = vec![
                 ("JCODE_HOME", std::env::var_os("JCODE_HOME")),
                 ("OPENCODE_API_KEY", std::env::var_os("OPENCODE_API_KEY")),
+                (
+                    "OPENCODE_GO_API_KEY",
+                    std::env::var_os("OPENCODE_GO_API_KEY"),
+                ),
             ];
             crate::env::set_var("JCODE_HOME", temp.path());
             crate::env::set_var("OPENCODE_API_KEY", "sk-test-opencode");
+            crate::env::set_var("OPENCODE_GO_API_KEY", "sk-test-opencode-go");
             Self {
                 vars,
                 _temp: temp,
@@ -1306,6 +1373,32 @@ mod tests {
             };
             std::fs::write(
                 cache_dir.join("opencode_models.json"),
+                serde_json::to_string(&cache).expect("serialize cache"),
+            )
+            .expect("write cache");
+        }
+
+        fn save_opencode_go_cache(&self, source_api_base: &str, model_ids: &[&str]) {
+            let jcode_home = std::env::var_os("JCODE_HOME").expect("JCODE_HOME set");
+            let cache_dir = std::path::PathBuf::from(jcode_home).join("cache");
+            std::fs::create_dir_all(&cache_dir).expect("create cache dir");
+            let cache = jcode_provider_openrouter::DiskCache {
+                cached_at: jcode_provider_openrouter::current_unix_secs()
+                    .expect("current unix time"),
+                source_api_base: Some(source_api_base.to_string()),
+                models: model_ids
+                    .iter()
+                    .map(|id| jcode_provider_openrouter::ModelInfo {
+                        id: (*id).to_string(),
+                        name: String::new(),
+                        context_length: None,
+                        pricing: jcode_provider_openrouter::ModelPricing::default(),
+                        created: None,
+                    })
+                    .collect(),
+            };
+            std::fs::write(
+                cache_dir.join("opencode-go_models.json"),
                 serde_json::to_string(&cache).expect("serialize cache"),
             )
             .expect("write cache");
@@ -1543,6 +1636,82 @@ mod tests {
         guard.save_opencode_cache("https://wrong.example.test/v1", &["qwen3.6-plus"]);
 
         assert!(remote_openai_compatible_route_for_model("qwen3.6-plus").is_none());
+    }
+
+    #[test]
+    fn remote_compatible_route_prefers_active_profile_for_overlapping_catalogs() {
+        let guard = EnvGuard::new();
+        // Both catalogs serve glm-5, exactly like OpenCode Zen and OpenCode Go
+        // do in the wild.
+        guard.save_opencode_cache("https://opencode.ai/zen/v1", &["glm-5"]);
+        guard.save_opencode_go_cache("https://opencode.ai/zen/go/v1", &["glm-5"]);
+
+        // Without a preference the catalog iteration order wins (OpenCode Zen
+        // is listed before OpenCode Go), which is the pre-fix behavior.
+        let plain = remote_openai_compatible_route_for_model("glm-5")
+            .expect("shared model should be routed without preference");
+        assert_eq!(plain.provider, "OpenCode Zen");
+        assert_eq!(plain.api_method, "openai-compatible:opencode");
+
+        // With the active provider preferred, the shared model is attributed
+        // to it first, so a restart does not hide the active provider's
+        // models; the sibling profile's route is still emitted.
+        let preferred_routes =
+            remote_openai_compatible_routes_for_model("glm-5", Some("opencode-go"));
+        let preferred = preferred_routes
+            .iter()
+            .find(|route| route.provider == "OpenCode Go")
+            .expect("shared model should be routed to the preferred profile");
+        assert_eq!(preferred.provider, "OpenCode Go");
+        assert_eq!(preferred.api_method, "openai-compatible:opencode-go");
+        assert_eq!(preferred.detail, "https://opencode.ai/zen/go/v1");
+        assert!(!preferred.detail.contains("fallback"));
+        assert!(
+            preferred_routes
+                .iter()
+                .any(|route| route.provider == "OpenCode Zen"),
+            "sibling profile route must still be offered"
+        );
+
+        // A model only in the sibling catalog is still attributed there.
+        guard.save_opencode_cache("https://opencode.ai/zen/v1", &["glm-5", "claude-opus-5"]);
+        let sibling = remote_openai_compatible_routes_for_model(
+            "claude-opus-5",
+            Some("opencode-go"),
+        )
+        .pop()
+        .expect("sibling-only model should be routed to the sibling profile");
+        assert_eq!(sibling.provider, "OpenCode Zen");
+        assert_eq!(sibling.api_method, "openai-compatible:opencode");
+    }
+
+    #[test]
+    fn remote_model_routes_fallback_prefers_active_provider() {
+        let guard = EnvGuard::new();
+        guard.save_opencode_cache("https://opencode.ai/zen/v1", &["glm-5"]);
+        guard.save_opencode_go_cache("https://opencode.ai/zen/go/v1", &["glm-5"]);
+
+        let routes =
+            remote_model_routes_fallback(Some("OpenCode Go"), &["glm-5".to_string()]);
+
+        // The active provider's route is present...
+        assert!(
+            routes.iter().any(|route| {
+                route.model == "glm-5"
+                    && route.provider == "OpenCode Go"
+                    && route.api_method == "openai-compatible:opencode-go"
+            }),
+            "fallback must route the active provider's shared models to it"
+        );
+        // ...and the sibling profile's route is still available.
+        assert!(
+            routes.iter().any(|route| {
+                route.model == "glm-5"
+                    && route.provider == "OpenCode Zen"
+                    && route.api_method == "openai-compatible:opencode"
+            }),
+            "sibling profile route must still be offered"
+        );
     }
 
     fn save_openrouter_catalog_cache(model_ids: &[&str]) {
