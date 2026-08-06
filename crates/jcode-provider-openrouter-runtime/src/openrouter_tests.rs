@@ -411,6 +411,64 @@ fn direct_deepseek_profile_does_not_advertise_image_input_support() {
     assert!(!provider.supports_image_input());
 }
 
+/// Issue #755: built-in OpenAI-compatible profiles (e.g. `opencode-go`) must
+/// honor the per-model `input` override declared in the user's config
+/// (`[providers.<id>]`). Previously `new_openai_compatible_profile_runtime`
+/// built an empty static image-support map, so `supports_image_input()`
+/// fell back to `true` for every model and sent `image_url` parts to
+/// text-only upstreams such as deepseek-v4-flash.
+#[test]
+fn builtin_profile_honors_config_per_model_image_input_support() {
+    let _lock = ENV_LOCK.lock();
+    let _namespace = EnvVarGuard::remove("JCODE_OPENROUTER_CACHE_NAMESPACE");
+
+    let temp = TempDir::new().expect("create temp home");
+    let jcode_home = temp.path().join("jcode-home");
+    let _jcode_home = EnvVarGuard::set("JCODE_HOME", &jcode_home);
+    let _home = EnvVarGuard::set("HOME", temp.path());
+    let _appdata = EnvVarGuard::set("APPDATA", temp.path().join("AppData").join("Roaming"));
+    let _env = isolate_openrouter_autodetect_env();
+    // isolate_openrouter_autodetect_env removes the profile key vars, so the
+    // key must be set after isolation.
+    let _key = EnvVarGuard::set("OPENCODE_GO_API_KEY", "test-key");
+
+    std::fs::create_dir_all(&jcode_home).expect("create test config dir");
+    std::fs::write(
+        jcode_home.join("config.toml"),
+        r#"
+[providers.opencode-go]
+type = "open-ai-compatible"
+base_url = "https://opencode.ai/zen/go/v1"
+api_key_env = "OPENCODE_GO_API_KEY"
+
+[[providers.opencode-go.models]]
+id = "deepseek-v4-flash"
+input = ["text"]
+
+[[providers.opencode-go.models]]
+id = "vision-model"
+input = ["text", "image"]
+"#,
+    )
+    .expect("write test config");
+    jcode_base::config::invalidate_config_cache();
+
+    let profile = jcode_base::provider_catalog::openai_compatible_profile_by_id("opencode-go")
+        .expect("opencode-go is a built-in profile");
+    let provider = OpenRouterProvider::new_openai_compatible_profile_runtime(profile)
+        .expect("built-in profile runtime should construct");
+
+    provider.set_model("deepseek-v4-flash").expect("switch model");
+    assert!(
+        !provider.supports_image_input(),
+        "config input = [\"text\"] must make supports_image_input() false"
+    );
+    provider.set_model("vision-model").expect("switch model");
+    assert!(provider.supports_image_input());
+
+    jcode_base::config::invalidate_config_cache();
+}
+
 #[test]
 fn direct_deepseek_profile_omits_image_url_parts() {
     let _lock = ENV_LOCK.lock();

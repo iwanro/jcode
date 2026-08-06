@@ -1614,6 +1614,34 @@ impl OpenRouterProvider {
         })
     }
 
+    /// Per-model image-input support declared in the user's config
+    /// (`[providers.<profile-id>]` models' `input` arrays). Returns an empty
+    /// map when the profile is not configured or no model declares an `input`
+    /// array, so callers keep their existing fallback behavior.
+    fn config_image_input_support(profile_id: &str) -> HashMap<String, bool> {
+        jcode_base::config::config()
+            .providers
+            .get(profile_id)
+            .map(|named| {
+                named
+                    .models
+                    .iter()
+                    .filter_map(|model| {
+                        let id = model.id.trim();
+                        if id.is_empty() || model.input.is_empty() {
+                            return None;
+                        }
+                        let supports_images = model
+                            .input
+                            .iter()
+                            .any(|input| input.eq_ignore_ascii_case("image"));
+                        Some((id.to_ascii_lowercase(), supports_images))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn new_openai_compatible_profile_runtime(
         profile: jcode_base::provider_catalog::OpenAiCompatibleProfile,
     ) -> Result<Self> {
@@ -1655,6 +1683,17 @@ impl OpenRouterProvider {
             .clone()
             .unwrap_or_else(|| DEFAULT_MODEL.to_string());
 
+        // Honor per-model `input` declared for this profile in the user's
+        // config (`[providers.<id>]`). Built-in profiles used to be
+        // constructed with an empty static image-support map, which made
+        // `supports_image_input()` fall back to `true` for every model and
+        // send `image_url` parts to text-only upstreams such as
+        // deepseek-v4-flash (issue #755). Seeding the map from config keeps
+        // the documented per-model `input = ["text"]` override effective on
+        // this path too, mirroring how `context_window` overrides are seeded
+        // globally from config.
+        let static_image_input_support = Self::config_image_input_support(&resolved.id);
+
         Ok(Self {
             client: jcode_provider_core::shared_http_client(),
             model: Arc::new(RwLock::new(model)),
@@ -1672,7 +1711,7 @@ impl OpenRouterProvider {
             extra_body: Self::resolve_extra_body(None, &resolved.env_file),
             static_models,
             static_context_limits,
-            static_image_input_support: HashMap::new(),
+            static_image_input_support,
             send_openrouter_headers: false,
             models_cache: Arc::new(RwLock::new(ModelsCache::default())),
             model_catalog_refresh: Arc::new(Mutex::new(ModelCatalogRefreshState::default())),
