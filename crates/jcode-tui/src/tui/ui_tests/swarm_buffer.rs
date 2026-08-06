@@ -701,3 +701,75 @@ fn draw_notification_clips_overwide_notice_at_area_width() {
         "expected clipped notice text inside area, got: {inside:?}"
     );
 }
+
+#[test]
+fn status_line_pins_full_working_dir_on_the_right_when_enabled() {
+    let _lock = viewport_snapshot_test_lock();
+    clear_flicker_frame_history_for_tests();
+    let mut state = fact_test_state(String::new(), false);
+    state.status_working_dir = true;
+    let backend = TestBackend::new(120, 18);
+    let mut terminal = Terminal::new(backend).expect("test terminal");
+    terminal
+        .draw(|frame| crate::tui::ui::draw(frame, &state))
+        .expect("status line working dir frame");
+
+    let rows = buffer_rows(&terminal);
+    let status = crate::tui::ui::last_status_area().expect("status area");
+    let status_row = &rows[status.y as usize];
+    // The pinned label fills the status row to its exact right edge (the
+    // right fact stack's copy is padded with a trailing space).
+    assert!(
+        status_row.ends_with("~/jcode"),
+        "status row should end with the full home-relative folder: {status_row:?}"
+    );
+}
+
+#[test]
+fn status_line_keeps_working_dir_pinned_while_streaming() {
+    let _lock = viewport_snapshot_test_lock();
+    clear_flicker_frame_history_for_tests();
+    let mut state = fact_test_state(String::new(), false);
+    state.status_working_dir = true;
+    state.status = ProcessingStatus::Streaming;
+    state.streaming_text = "streaming output".to_string();
+    let backend = TestBackend::new(120, 18);
+    let mut terminal = Terminal::new(backend).expect("test terminal");
+    terminal
+        .draw(|frame| crate::tui::ui::draw(frame, &state))
+        .expect("status line working dir frame while streaming");
+
+    let rows = buffer_rows(&terminal);
+    let status = crate::tui::ui::last_status_area().expect("status area");
+    let status_row = &rows[status.y as usize];
+    assert!(
+        status_row.trim_end().ends_with("~/jcode"),
+        "folder must stay pinned while streaming: {status_row:?}"
+    );
+}
+
+#[test]
+fn status_line_omits_working_dir_when_config_disabled() {
+    let _lock = viewport_snapshot_test_lock();
+    clear_flicker_frame_history_for_tests();
+    // fact_test_state defaults to status_working_dir: false, and the status
+    // line must not render the folder at all in that case.
+    let state = fact_test_state(String::new(), false);
+    let backend = TestBackend::new(120, 18);
+    let mut terminal = Terminal::new(backend).expect("test terminal");
+    terminal
+        .draw(|frame| crate::tui::ui::draw(frame, &state))
+        .expect("status line without working dir frame");
+
+    let rows = buffer_rows(&terminal);
+    let status = crate::tui::ui::last_status_area().expect("status area");
+    let status_row = &rows[status.y as usize];
+    // The right fact stack may still show the short form on the status row
+    // (it anchors to the row above the input), but it is padded with a
+    // trailing space. The pinned label fills the row to the exact right
+    // edge, so only assert that exact form is absent.
+    assert!(
+        !status_row.ends_with("~/jcode"),
+        "status row must not pin the folder when disabled: {status_row:?}"
+    );
+}

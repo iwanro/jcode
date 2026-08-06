@@ -593,6 +593,12 @@ pub trait TuiState {
     fn git_branch(&self) -> Option<String> {
         None
     }
+    /// Whether the working directory (with git branch) is pinned to the right
+    /// side of the status line above the input. From
+    /// `display.status_working_dir` config; default: true.
+    fn status_working_dir_enabled(&self) -> bool {
+        true
+    }
     /// Monotonic clock for viewport animations
     fn now_millis(&self) -> u64;
     /// UI state for live copy badge highlighting / feedback

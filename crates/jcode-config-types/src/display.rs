@@ -120,6 +120,13 @@ pub struct DisplayConfig {
     /// reveal when scrolling past the bottom, "on" keeps it always visible.
     #[serde(default, deserialize_with = "crate::serde_lenient::lenient_enum")]
     pub overscroll_status: OverscrollStatusMode,
+    /// Pin the working directory (home-relative path plus git branch) to the
+    /// right side of the status line above the input, so the open folder is
+    /// always visible even while a turn is processing (default: true). The
+    /// right-side fact stack and info widgets are transient overlays that can
+    /// be hidden by collisions or streaming, so this is the always-on surface.
+    #[serde(default = "default_true")]
+    pub status_working_dir: bool,
 }
 impl Default for DisplayConfig {
     fn default() -> Self {
@@ -158,6 +165,7 @@ impl Default for DisplayConfig {
             active_sessions_manager: false,
             external_sessions: true,
             overscroll_status: OverscrollStatusMode::default(),
+            status_working_dir: true,
         }
     }
 }

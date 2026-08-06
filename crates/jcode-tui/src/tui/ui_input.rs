@@ -1085,6 +1085,46 @@ pub(super) fn draw_status(frame: &mut Frame, app: &dyn TuiState, area: Rect, pen
 
     crate::memory::check_staleness();
 
+    // Pin the working directory to the right edge of the status line so the
+    // open folder is always visible, even while a turn is processing. The
+    // right-side fact stack and info widgets are transient overlays
+    // (collision-avoided and hidden during streaming), so this is the one
+    // surface that can be relied on to stay put.
+    let folder = if app.status_working_dir_enabled() && area.width >= STATUS_WORKING_DIR_MIN_WIDTH
+    {
+        status_working_dir_label(app, status_working_dir_budget(area.width))
+    } else {
+        None
+    };
+    if let Some(folder) = folder {
+        use unicode_width::UnicodeWidthStr;
+        let folder_width =
+            (UnicodeWidthStr::width(folder.as_str()) as u16).min(area.width.saturating_sub(1));
+        let left_width = area.width.saturating_sub(folder_width).max(1);
+        let left_area = Rect {
+            width: left_width,
+            ..area
+        };
+        let right_area = Rect {
+            x: area.x + left_width,
+            width: folder_width,
+            ..area
+        };
+        if app.centered_mode() {
+            frame.render_widget(Paragraph::new(line.alignment(Alignment::Center)), left_area);
+        } else {
+            frame.render_widget(Paragraph::new(line), left_area);
+        }
+        frame.render_widget(
+            Paragraph::new(
+                Line::from(Span::styled(folder, Style::default().fg(rgb(140, 140, 150))))
+                    .alignment(Alignment::Right),
+            ),
+            right_area,
+        );
+        return;
+    }
+
     if app.centered_mode() {
         frame.render_widget(Paragraph::new(line.alignment(Alignment::Center)), area);
         return;
@@ -1691,6 +1731,66 @@ mod tests {
             "all clear"
         );
     }
+
+    #[test]
+    fn status_working_dir_budget_leaves_room_for_status_text() {
+        // Capped at 60 columns so long paths elide instead of crowding out
+        // the status text.
+        assert_eq!(status_working_dir_budget(120), 60);
+        assert_eq!(status_working_dir_budget(80), 60);
+        // Keeps at least a quarter of the line for the status text.
+        assert_eq!(status_working_dir_budget(40), 30);
+        assert_eq!(status_working_dir_budget(16), 12);
+    }
+
+    #[test]
+    fn compact_branch_label_truncates_long_branches() {
+        assert_eq!(compact_branch_label("main"), "main");
+        let long = "x".repeat(30);
+        let mut expected = "x".repeat(24);
+        expected.push('…');
+        assert_eq!(compact_branch_label(&long), expected);
+    }
+
+    #[test]
+    fn tail_truncate_width_returns_text_unchanged_when_it_fits() {
+        assert_eq!(tail_truncate_width("~/jcode", 20), "~/jcode");
+        assert_eq!(tail_truncate_width("~/jcode", 7), "~/jcode");
+        assert_eq!(tail_truncate_width("", 8), "");
+        assert_eq!(tail_truncate_width("/a/b/c", 0), "");
+    }
+
+    #[test]
+    fn tail_truncate_width_keeps_deepest_segment_with_ellipsis() {
+        // "/a/b/c" is 6 columns; budget 4 keeps "b/c" behind an ellipsis.
+        assert_eq!(tail_truncate_width("/a/b/c", 4), "…b/c");
+        assert_eq!(tail_truncate_width("/a/b/c", 3), "…/c");
+        assert_eq!(tail_truncate_width("/a/b/c", 2), "…c");
+        assert_eq!(tail_truncate_width("/a/b/c", 1), "…");
+    }
+
+    #[test]
+    fn fit_working_dir_label_prefers_full_path_then_branch_then_elided_form() {
+        let full = "~/a/b/c";
+        let short = "…/b/c";
+        assert_eq!(
+            fit_working_dir_label(full, short, Some("main"), 40),
+            "~/a/b/c (main)"
+        );
+        assert_eq!(fit_working_dir_label(full, short, None, 40), "~/a/b/c");
+        // Drops the branch before shortening the path.
+        assert_eq!(
+            fit_working_dir_label(full, short, Some("main"), 10),
+            "~/a/b/c"
+        );
+        // Then falls back to the elided form.
+        assert_eq!(fit_working_dir_label(full, short, None, 5), "…/b/c");
+        // Finally tail-truncates, keeping the deepest segment.
+        assert_eq!(
+            fit_working_dir_label(full, short, Some("main"), 4),
+            "…b/c"
+        );
+    }
 }
 
 /// Build the spans for the notification line. Returns empty vec when there is nothing to show.
@@ -2123,15 +2223,119 @@ fn overscroll_git_branch(data: &crate::tui::info_widget::InfoWidgetData) -> Opti
     if branch.is_empty() {
         return None;
     }
+    Some(compact_branch_label(branch))
+}
+
+/// Compact git branch label (max 24 chars + ellipsis), shared by the right
+/// fact stack and the pinned status-line working-directory label.
+fn compact_branch_label(branch: &str) -> String {
     let mut label: String = branch.chars().take(24).collect();
     if branch.chars().count() > 24 {
         label.push('…');
     }
-    Some(label)
+    label
 }
 
 fn overscroll_dir_label(path: &str) -> Option<String> {
     session_facts::dir_label_short(path)
+}
+
+/// Minimum status-line width (columns) below which the pinned working
+/// directory is dropped so the status text keeps the whole line.
+const STATUS_WORKING_DIR_MIN_WIDTH: u16 = 40;
+/// The pinned working-directory label may never exceed this width (columns),
+/// so very long paths fall back to the elided form instead of crowding out
+/// the status text entirely.
+const STATUS_WORKING_DIR_MAX_WIDTH: usize = 60;
+
+/// Max display columns the working-directory label may occupy on a status
+/// line `width` columns wide. Keeps at least a quarter of the line for the
+/// status text.
+fn status_working_dir_budget(width: u16) -> usize {
+    let status_floor = width / 4;
+    let max = width.saturating_sub(status_floor).max(1);
+    (max as usize).min(STATUS_WORKING_DIR_MAX_WIDTH)
+}
+
+/// Best working-directory label for `budget` columns: prefers the full
+/// home-relative path with the git branch, drops the branch, then falls back
+/// to the elided short form, and finally tail-truncates so the deepest path
+/// segment stays visible. `full`/`short` are the home-relative and elided
+/// labels for the same directory.
+fn fit_working_dir_label(full: &str, short: &str, branch: Option<&str>, budget: usize) -> String {
+    use unicode_width::UnicodeWidthStr;
+    let with_branch = |base: &str| match branch {
+        Some(b) if !b.is_empty() => format!("{base} ({b})"),
+        _ => base.to_string(),
+    };
+    for candidate in [
+        with_branch(full),
+        full.to_string(),
+        with_branch(short),
+        short.to_string(),
+    ] {
+        if candidate.width() <= budget {
+            return candidate;
+        }
+    }
+    tail_truncate_width(short, budget)
+}
+
+/// Truncate `text` to at most `budget` display columns, keeping the tail
+/// (the deepest path segment) visible and prefixing an ellipsis when content
+/// is dropped. Falls back to a bare ellipsis when nothing fits.
+fn tail_truncate_width(text: &str, budget: usize) -> String {
+    use unicode_width::UnicodeWidthStr;
+    if budget == 0 {
+        return String::new();
+    }
+    if text.width() <= budget {
+        return text.to_string();
+    }
+    if budget == 1 {
+        return "…".to_string();
+    }
+    // Reserve one column for the ellipsis marker; keep the deepest segment.
+    let keep = budget - 1;
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in text.chars().rev() {
+        let cw = UnicodeWidthStr::width(ch.to_string().as_str());
+        if used + cw > keep {
+            break;
+        }
+        used += cw;
+        out.insert(0, ch);
+    }
+    if out.is_empty() {
+        // A single segment wider than the whole budget: show its last `keep`
+        // columns without a marker rather than an empty label.
+        let mut used = 0usize;
+        for ch in text.chars().rev() {
+            let cw = UnicodeWidthStr::width(ch.to_string().as_str());
+            if used + cw > keep {
+                break;
+            }
+            used += cw;
+            out.insert(0, ch);
+        }
+        return if out.is_empty() { "…".to_string() } else { out };
+    }
+    format!("…{out}")
+}
+
+/// Working-directory label (home-relative path plus git branch) for the
+/// status line, sized to `budget` columns. `None` when the session has no
+/// working directory.
+fn status_working_dir_label(app: &dyn TuiState, budget: usize) -> Option<String> {
+    let dir = app.working_dir()?;
+    let full = session_facts::dir_label(&dir);
+    let short = session_facts::dir_label_short(&dir).unwrap_or_else(|| full.clone());
+    let branch = app
+        .git_branch()
+        .filter(|b| !b.trim().is_empty())
+        .map(|b| compact_branch_label(&b));
+    Some(fit_working_dir_label(&full, &short, branch.as_deref(), budget))
 }
 
 /// Placeholder header strings used during remote startup; not real model names.

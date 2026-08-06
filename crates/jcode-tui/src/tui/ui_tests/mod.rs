@@ -151,6 +151,11 @@ struct TestState {
     swarm_panel_selected: usize,
     swarm_panel_focused: bool,
     swarm_panel_full_page: bool,
+    /// Pin the working directory to the right of the status line
+    /// (`display.status_working_dir`). Defaults to false so fact-stack
+    /// regression tests exercise the transient right-side overlay in
+    /// isolation; the real App defaults to true.
+    status_working_dir: bool,
 }
 
 impl crate::tui::TuiState for TestState {
@@ -473,6 +478,9 @@ impl crate::tui::TuiState for TestState {
     }
     fn working_dir(&self) -> Option<String> {
         self.working_dir.clone()
+    }
+    fn status_working_dir_enabled(&self) -> bool {
+        self.status_working_dir
     }
     fn now_millis(&self) -> u64 {
         0
