@@ -63,6 +63,7 @@ impl Config {
 - Show agentgrep output: {}
 - Tool call details: {}
 - Theme: {}
+- Theme background: {}
 - Custom colors: {}
 
 **Features:**
@@ -198,6 +199,11 @@ impl Config {
                 "auto"
             } else {
                 self.display.theme.trim()
+            },
+            if self.display.opaque_background {
+                "theme (covers terminal)"
+            } else {
+                "terminal"
             },
             if self.display.colors.is_empty() {
                 "default (run /colors to customize)".to_string()

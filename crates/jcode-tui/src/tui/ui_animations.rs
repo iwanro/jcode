@@ -154,6 +154,21 @@ pub(crate) fn render_idle_animation_into(buf: &mut Buffer, area: Rect, elapsed: 
             cell.fg = jcode_tui_style::adapt_color_for_theme(cell.fg);
         }
     }
+    // The full-frame draw fills reset backgrounds with the theme's background
+    // so the theme covers the terminal's own. This path reset the same rows
+    // above, so replicate that fill here or the animated rows would show a
+    // terminal-background rectangle inside the themed UI.
+    if crate::config::config().display.opaque_background {
+        let background = jcode_tui_style::theme_background_color(jcode_tui_style::theme_mode());
+        for y in area.top()..area.bottom() {
+            for x in area.left()..area.right() {
+                let cell = &mut buf[(x, y)];
+                if cell.bg == Color::Reset {
+                    cell.bg = background;
+                }
+            }
+        }
+    }
 }
 
 // Pure math kernels (3D samplers, glyph chooser, HSV->RGB) live in the

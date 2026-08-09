@@ -125,6 +125,9 @@ pub(super) async fn run_swarm_replay(
         terminal.draw(|frame| {
             draw_swarm_replay_frame(frame, &mut panes, sim_time_ms);
             jcode_tui_style::adapt_buffer_for_theme(frame.buffer_mut());
+            if crate::config::config().display.opaque_background {
+                jcode_tui_style::fill_theme_background(frame.buffer_mut());
+            }
             crate::tui::ui::adapt_buffer_for_emoji_preference(frame.buffer_mut());
         })?;
 

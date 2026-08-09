@@ -97,6 +97,14 @@ pub struct DisplayConfig {
     /// adapts jcode's palette for light backgrounds. Default: auto.
     #[serde(default)]
     pub theme: String,
+    /// Paint jcode's theme background over the terminal's own background
+    /// (default: true). When true, every cell the TUI leaves unpainted is
+    /// filled with the resolved theme's background color, so the theme you
+    /// pick in jcode covers the terminal's theme exactly like in a GUI app or
+    /// OpenCode CLI. When false, the terminal's default background shows
+    /// through those cells (the historical behavior).
+    #[serde(default = "default_true")]
+    pub opaque_background: bool,
     /// Per-role color overrides, e.g. `user = "#8ab4f8"`. Any TUI color can be
     /// configured: the named roles are substituted directly, and ad hoc shades
     /// used by widgets follow the role they belong to. Run `/colors` to list
@@ -161,6 +169,7 @@ impl Default for DisplayConfig {
             native_scrollbars: NativeScrollbarConfig::default(),
             keybinding_hints: true,
             theme: String::new(),
+            opaque_background: true,
             colors: std::collections::BTreeMap::new(),
             active_sessions_manager: false,
             external_sessions: true,

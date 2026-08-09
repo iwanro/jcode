@@ -2602,6 +2602,11 @@ pub fn draw(frame: &mut Frame, app: &dyn TuiState) {
     // buffer level covers every widget and overlay without touching individual
     // color call sites. See `palette::adapt_buffer_for_palette` for the ordering.
     jcode_tui_style::adapt_buffer_for_theme(frame.buffer_mut());
+    if crate::config::config().display.opaque_background {
+        // Paint jcode's theme background over cells the UI left unpainted so
+        // the chosen theme covers the terminal's own theme (OpenCode-style).
+        jcode_tui_style::fill_theme_background(frame.buffer_mut());
+    }
     jcode_tui_style::palette::adapt_buffer_for_palette(frame.buffer_mut());
     adapt_buffer_for_emoji_preference(frame.buffer_mut());
     // Cache eviction/clearing can outlive the last visible image. Carry Kitty

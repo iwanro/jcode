@@ -243,6 +243,12 @@ prompt_entry_animation = true
 # Color theme: "auto" (query the terminal background), "dark", or "light".
 # theme = "auto"
 
+# Paint jcode's theme background over the terminal's own background (default:
+# true). When true, the theme you pick in jcode fully covers the terminal's
+# theme, like in a GUI app or OpenCode CLI. Set false to let the terminal's
+# default background show through instead.
+# opaque_background = true
+
 # Per-role color overrides. Every color the TUI renders is configurable: the
 # named roles below are substituted directly, and the ad hoc shades individual
 # widgets use follow whichever role they belong to.

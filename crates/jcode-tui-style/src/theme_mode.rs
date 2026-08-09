@@ -8,9 +8,12 @@
 //! When the theme mode is [`ThemeMode::Light`], [`adapt_buffer_for_theme`]
 //! rewrites each cell's colors with a hue-preserving luminance flip: light
 //! text designed for dark backgrounds becomes dark text of the same hue, and
-//! dark panel backgrounds become light ones. `Color::Reset` is left alone so
-//! the terminal's own (light) default background shows through, exactly like
-//! it does on dark themes today.
+//! dark panel backgrounds become light ones.
+//!
+//! [`fill_theme_background`] then paints the resolved theme's background over
+//! any cell the UI left on `Color::Reset`, so jcode's theme covers the
+//! terminal's own theme instead of letting it show through (exactly like a
+//! GUI app or OpenCode CLI).
 //!
 //! The mode itself is set once at startup by the TUI's terminal-background
 //! detection (OSC 11 query / `JCODE_THEME` / `display.theme` config) and
@@ -54,6 +57,52 @@ pub fn theme_mode() -> ThemeMode {
 
 pub fn is_light_theme() -> bool {
     theme_mode() == ThemeMode::Light
+}
+
+/// Conventional terminal background each theme mode is designed against.
+///
+/// These are the same backgrounds `harmony::analyze_active` grades palettes
+/// against, so what `/colors harmony` measures matches what the TUI actually
+/// renders when [`fill_theme_background`] is active.
+pub const DARK_BACKGROUND: (u8, u8, u8) = (18, 18, 18);
+pub const LIGHT_BACKGROUND: (u8, u8, u8) = (245, 245, 245);
+
+/// The background color that visually represents `mode`.
+pub fn theme_background_color(mode: ThemeMode) -> Color {
+    let (r, g, b) = match mode {
+        ThemeMode::Dark => DARK_BACKGROUND,
+        ThemeMode::Light => LIGHT_BACKGROUND,
+    };
+    crate::color::rgb(r, g, b)
+}
+
+/// Paint jcode's theme background over every cell the UI left unpainted.
+///
+/// Widgets fill the cells they own; anything still carrying
+/// [`Color::Reset`] would let the terminal's own theme show through, so the
+/// theme selected in jcode never fully covers it (and a light terminal can
+/// even make a dark palette unreadable). Filling those cells with the
+/// resolved theme's background color makes jcode's theme win over the
+/// terminal's, exactly like a GUI app or OpenCode CLI.
+///
+/// Cells with an explicit background are left alone, and the fill happens at
+/// the buffer level after drawing so every widget and overlay is covered.
+/// Call after [`adapt_buffer_for_theme`] (so the fill is mode-accurate) and
+/// before [`crate::palette::adapt_buffer_for_palette`] (so a configured
+/// palette can still re-express the background through its usual remapping).
+pub fn fill_theme_background(buf: &mut Buffer) {
+    fill_theme_background_with(buf, theme_mode());
+}
+
+/// Explicit-mode variant of [`fill_theme_background`]. Useful for tests and
+/// callers that already resolved the mode.
+pub fn fill_theme_background_with(buf: &mut Buffer, mode: ThemeMode) {
+    let background = theme_background_color(mode);
+    for cell in buf.content.iter_mut() {
+        if cell.bg == Color::Reset {
+            cell.bg = background;
+        }
+    }
 }
 
 /// Adapt a single color for the current theme mode. Identity in dark mode.
@@ -331,5 +380,57 @@ mod tests {
                 "round trip drifted: ({r},{g},{b}) -> ({r2},{g2},{b2})"
             );
         }
+    }
+
+    #[test]
+    fn fill_theme_background_covers_reset_cells_in_dark_mode() {
+        let area = Rect::new(0, 0, 3, 1);
+        let mut buf = Buffer::empty(area);
+        buf.content[0].bg = Color::Reset;
+        buf.content[1].bg = Color::Rgb(35, 40, 50);
+        buf.content[2].fg = Color::Reset;
+        buf.content[2].bg = Color::Reset;
+
+        fill_theme_background_with(&mut buf, ThemeMode::Dark);
+
+        assert_eq!(
+            buf.content[0].bg,
+            theme_background_color(ThemeMode::Dark),
+            "unpainted cells get the theme's background"
+        );
+        assert_eq!(
+            buf.content[1].bg,
+            Color::Rgb(35, 40, 50),
+            "explicit backgrounds are left alone"
+        );
+        // Foreground is not touched; only unpainted backgrounds are filled.
+        assert_eq!(buf.content[2].fg, Color::Reset);
+        assert_eq!(buf.content[2].bg, theme_background_color(ThemeMode::Dark));
+    }
+
+    #[test]
+    fn fill_theme_background_uses_light_background_in_light_mode() {
+        let area = Rect::new(0, 0, 1, 1);
+        let mut buf = Buffer::empty(area);
+        buf.content[0].bg = Color::Reset;
+
+        fill_theme_background_with(&mut buf, ThemeMode::Light);
+
+        let bg = buf.content[0].bg;
+        assert!(
+            luminance(bg) > 0.85,
+            "light-mode fill should be near-white, got {bg:?}"
+        );
+    }
+
+    #[test]
+    fn theme_background_colors_are_conventional_for_their_mode() {
+        let (r, g, b) = as_rgb(theme_background_color(ThemeMode::Dark));
+        assert!(r < 40 && g < 40 && b < 40, "dark bg should be near-black");
+        let (r, g, b) = as_rgb(theme_background_color(ThemeMode::Light));
+        assert!(
+            r > 200 && g > 200 && b > 200,
+            "light bg should be near-white"
+        );
     }
 }

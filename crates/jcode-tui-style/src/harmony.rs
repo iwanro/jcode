@@ -310,9 +310,9 @@ pub fn analyze(palette: &Palette, background: (u8, u8, u8)) -> HarmonyReport {
 /// conventional background.
 pub fn analyze_active() -> HarmonyReport {
     let background = if crate::theme_mode::is_light_theme() {
-        (255, 255, 255)
+        crate::theme_mode::LIGHT_BACKGROUND
     } else {
-        (18, 18, 18)
+        crate::theme_mode::DARK_BACKGROUND
     };
     analyze(&crate::palette::palette(), background)
 }

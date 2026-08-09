@@ -752,6 +752,19 @@ fn display_emoji_defaults_on_and_deserializes_off() {
 }
 
 #[test]
+fn opaque_background_defaults_on_and_deserializes_off() {
+    // jcode's theme must cover the terminal's own theme by default, like a
+    // GUI app or OpenCode CLI.
+    assert!(DisplayConfig::default().opaque_background);
+    let cfg: Config =
+        toml::from_str("[display]\nopaque_background = false\n").expect("config parses");
+    assert!(!cfg.display.opaque_background);
+    // A config that predates the option still gets the default.
+    let cfg: Config = toml::from_str("[display]\ncentered = true\n").expect("config parses");
+    assert!(cfg.display.opaque_background);
+}
+
+#[test]
 fn test_provider_failover_defaults_match_new_behavior() {
     let provider = Config::default().provider;
     assert_eq!(

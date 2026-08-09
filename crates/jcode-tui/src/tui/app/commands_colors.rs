@@ -82,12 +82,14 @@ fn list_colors(app: &mut App) {
 /// The background the palette is judged against.
 ///
 /// Readability is only meaningful relative to the real terminal background, so
-/// follow the detected light/dark theme rather than assuming black.
+/// follow the detected light/dark theme rather than assuming black. These are
+/// the same conventional backgrounds the frame actually fills, so
+/// `/colors harmony` measures what the user sees.
 fn active_background() -> (u8, u8, u8) {
     if jcode_tui_style::is_light_theme() {
-        (255, 255, 255)
+        jcode_tui_style::LIGHT_BACKGROUND
     } else {
-        (18, 18, 18)
+        jcode_tui_style::DARK_BACKGROUND
     }
 }
 
