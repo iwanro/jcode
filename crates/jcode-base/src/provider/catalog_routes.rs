@@ -1016,10 +1016,21 @@ pub fn remote_model_routes_fallback(
             }
         }
 
-        for route in remote_openai_compatible_routes_for_model(
+        let mut compatible_routes = remote_openai_compatible_routes_for_model(
             model,
             preferred_openai_compatible_profile,
-        ) {
+        );
+        // Custom `[providers.<name>]` profiles are not part of the built-in
+        // openai-compatible catalog iteration, so a model served only by a
+        // user-defined profile would be dropped here (issue #694). Mirror
+        // `remote_openai_compatible_route_for_model` and consult the named
+        // profile route when no built-in profile matched.
+        if compatible_routes.is_empty()
+            && let Some(route) = named_provider_profile_route_for_model(model)
+        {
+            compatible_routes.push(route);
+        }
+        for route in compatible_routes {
             routes.push(route);
             added_any = true;
         }
