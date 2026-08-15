@@ -285,24 +285,42 @@ impl Tool for MemoryTool {
                     .query
                     .ok_or_else(|| anyhow::anyhow!("query required"))?;
                 let scope = Self::parse_scope(input.scope.as_deref(), MemoryScope::All)?;
+                let limit = input.limit.unwrap_or(10);
                 memory::set_state(MemoryState::ToolAction {
                     action: "search".into(),
                     detail: truncate_for_widget(&query, 40),
                 });
-                let results = manager.search_scoped(&query, scope)?;
+                let results =
+                    manager.find_similar_with_cascade_scoped(&query, 0.4, limit, scope)?;
                 memory::add_event(MemoryEventKind::ToolRecalled {
                     query: truncate_for_widget(&query, 40),
                     count: results.len(),
                 });
                 memory::set_state(MemoryState::Idle);
                 if results.is_empty() {
-                    Ok(ToolOutput::new(format!("No memories matching '{}'", query)))
+                    Ok(ToolOutput::new(format!(
+                        "No memories matching '{}'. Try recall without query to see recent memories.",
+                        query
+                    )))
                 } else {
-                    let mut out = format!("Found {} memories:\n\n", results.len());
-                    for e in results {
+                    let mut out = format!(
+                        "Found {} relevant memories for '{}':\n\n",
+                        results.len(),
+                        query
+                    );
+                    for (entry, score) in results {
+                        let tags_str = if entry.tags.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" [{}]", entry.tags.join(", "))
+                        };
                         out.push_str(&format!(
-                            "- [{}] {}\n  id: {}\n\n",
-                            e.category, e.content, e.id
+                            "- [{}] {}{}\n  id: {} (relevance: {:.0}%)\n\n",
+                            entry.category,
+                            entry.content,
+                            tags_str,
+                            entry.id,
+                            score * 100.0
                         ));
                     }
                     Ok(ToolOutput::new(out))
