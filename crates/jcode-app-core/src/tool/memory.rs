@@ -290,8 +290,7 @@ impl Tool for MemoryTool {
                     action: "search".into(),
                     detail: truncate_for_widget(&query, 40),
                 });
-                let results =
-                    manager.find_similar_with_cascade_scoped(&query, 0.4, limit, scope)?;
+                let results = manager.search_hybrid_scoped(&query, limit, scope)?;
                 memory::add_event(MemoryEventKind::ToolRecalled {
                     query: truncate_for_widget(&query, 40),
                     count: results.len(),
@@ -315,12 +314,12 @@ impl Tool for MemoryTool {
                             format!(" [{}]", entry.tags.join(", "))
                         };
                         out.push_str(&format!(
-                            "- [{}] {}{}\n  id: {} (relevance: {:.0}%)\n\n",
+                            "- [{}] {}{}\n  id: {} (score: {:.3})\n\n",
                             entry.category,
                             entry.content,
                             tags_str,
                             entry.id,
-                            score * 100.0
+                            score
                         ));
                     }
                     Ok(ToolOutput::new(out))
