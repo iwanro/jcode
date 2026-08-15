@@ -664,6 +664,31 @@ impl MemoryManager {
         ))
     }
 
+    /// Search memories by a natural-language query using the live retrieval
+    /// path: embed the query with the active backend, then fuse dense (cosine)
+    /// and sparse (BM25) rankings with RRF. No hard cosine floor, so lexical
+    /// matches (identifiers, paths, exact terms) survive alongside semantic
+    /// hits. This is the same path the memory agent uses for auto-injection.
+    pub fn search_hybrid_scoped(
+        &self,
+        query: &str,
+        limit: usize,
+        scope: MemoryScope,
+    ) -> Result<Vec<(MemoryEntry, f32)>> {
+        let (query_embedding, _) = match crate::embedding_backend::embed_query_active(query) {
+            Ok(v) => v,
+            Err(e) => {
+                crate::logging::info(&format!(
+                    "Embedding failed, falling back to keyword search: {}",
+                    e
+                ));
+                let entries = self.search_scoped(query, scope)?;
+                return Ok(entries.into_iter().map(|e| (e, 0.0)).collect());
+            }
+        };
+        self.find_similar_hybrid_scoped(query, &query_embedding, limit, scope)
+    }
+
     /// Pull pool, rank by dense and BM25 separately, fuse with RRF.
     fn hybrid_fuse(
         entries: Vec<MemoryEntry>,
