@@ -27,6 +27,7 @@ jobs:
 
       - name: Configure SSH for cargo git dependencies
         uses: webfactory/ssh-agent@v0.10.0
+        if: ${{ secrets.DEPLOY_KEY != '' }}
         with:
           ssh-private-key: ${{ secrets.DEPLOY_KEY }}
 
@@ -176,6 +177,7 @@ jobs:
 
       - name: Configure SSH for cargo git dependencies
         uses: webfactory/ssh-agent@v0.10.0
+        if: ${{ secrets.DEPLOY_KEY != '' }}
         with:
           ssh-private-key: ${{ secrets.DEPLOY_KEY }}
 
@@ -414,6 +416,7 @@ jobs:
 
       - name: Configure SSH for cargo git dependencies
         uses: webfactory/ssh-agent@v0.10.0
+        if: ${{ secrets.DEPLOY_KEY != '' }}
         with:
           ssh-private-key: ${{ secrets.DEPLOY_KEY }}
 
@@ -667,6 +670,7 @@ jobs:
 
       - name: Configure SSH for cargo git dependencies
         uses: webfactory/ssh-agent@v0.10.0
+        if: ${{ secrets.DEPLOY_KEY != '' }}
         with:
           ssh-private-key: ${{ secrets.DEPLOY_KEY }}
 
